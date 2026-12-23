@@ -125,18 +125,3 @@ export interface RevertSaleRpcParams {
   p_sale_id: string;
   p_reason: string | null;
 }
-
-export interface SaveCustomerWithVehiclesRpcParams {
-  p_customer_id: string | null;
-  p_full_name: string;
-  p_phone: string;
-  p_email: string | null;
-  p_address: string | null;
-  p_notes: string | null;
-  p_vehicle_ids: string[];
-}
-
-export interface SaveCustomerWithVehiclesRpcResult {
-  customer: DbCustomerRow;
-  interested_vehicle_ids: string[];
-}

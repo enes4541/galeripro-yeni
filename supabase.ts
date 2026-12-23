@@ -15,7 +15,8 @@ export const isSupabaseConfigured = Boolean(
 
 export const SUPABASE_CONFIG = {
   isConnected: isSupabaseConfigured,
-  mode: isSupabaseConfigured ? ('supabase' as const) : ('unconfigured' as const)
+  mode: isSupabaseConfigured ? ('supabase' as const) : ('unconfigured' as const),
+  projectLabel: 'GaleriProtest2'
 };
 
 /**
@@ -44,10 +45,7 @@ export function requireSupabase(): SupabaseClient {
 /**
  * Supabase hata nesnelerini son kullanıcıya uygun anlaşılır Türkçe mesajlara çevirir.
  */
-export function translateSupabaseError(
-  error: unknown,
-  fallback = 'İşlem sırasında bir hata oluştu.'
-): string {
+export function translateSupabaseError(error: unknown, fallback = 'İşlem sırasında bir hata oluştu.'): string {
   const raw =
     typeof error === 'string'
       ? error

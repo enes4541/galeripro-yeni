@@ -165,7 +165,7 @@ export const SettingsPage: React.FC = () => {
             Şu anda uygulama{' '}
             <strong className="text-navy-900">
               {SUPABASE_CONFIG.isConnected
-                ? 'Supabase PostgreSQL'
+                ? `Supabase PostgreSQL (${SUPABASE_CONFIG.projectLabel})`
                 : 'Supabase Yapılandırılmadı'}
             </strong>{' '}
             modundadır. Plan ve araç limiti gibi abonelik alanları güvenlik gereği yalnızca sunucu

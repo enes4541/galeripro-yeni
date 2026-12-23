@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type {
   AppNotification,
   Customer,
@@ -116,12 +116,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
-  const activeUserIdRef = useRef<string | null>(null);
-  const fetchTokenRef = useRef(0);
-
-  const clearWorkspaceState = useCallback((preserveError = false) => {
-    activeUserIdRef.current = null;
-    fetchTokenRef.current += 1;
+  const clearWorkspaceState = useCallback(() => {
     setSession(null);
     setTenant(null);
     setUser(null);
@@ -130,48 +125,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSales([]);
     setExpenses([]);
     setNotifications([]);
-    if (!preserveError) {
-      setDataError(null);
-    }
+    setDataError(null);
   }, []);
 
-  const loadForUser = useCallback(
-    async (userId: string) => {
-      // Kullanıcı veya galeri değiştiyse önceki veriyi anında temizle (sızıntı/yanıp sönme engeli).
-      if (activeUserIdRef.current && activeUserIdRef.current !== userId) {
-        clearWorkspaceState();
-      }
-      activeUserIdRef.current = userId;
-      const myToken = ++fetchTokenRef.current;
-
-      setLoadingData(true);
-      setDataError(null);
-      try {
-        const data = await fetchWorkspaceData(userId);
-        // Eski / iptal edilmiş bir isteğin cevabı yeni oturumu ezmesin.
-        if (fetchTokenRef.current !== myToken) return;
-        setTenant(data.tenant);
-        setUser(data.user);
-        setSession({ userId: data.user.id, tenantId: data.tenant.id });
-        setVehicles(data.vehicles);
-        setCustomers(data.customers);
-        setSales(data.sales);
-        setExpenses(data.expenses);
-        setNotifications(data.notifications);
-      } catch (err) {
-        if (fetchTokenRef.current !== myToken) return;
-        clearWorkspaceState(true);
-        setDataError(
-          translateSupabaseError(err, 'Galeri verileri yüklenirken bir hata oluştu.')
-        );
-      } finally {
-        if (fetchTokenRef.current === myToken) {
-          setLoadingData(false);
-        }
-      }
-    },
-    [clearWorkspaceState]
-  );
+  const loadForUser = useCallback(async (userId: string) => {
+    setLoadingData(true);
+    setDataError(null);
+    try {
+      const data = await fetchWorkspaceData(userId);
+      setTenant(data.tenant);
+      setUser(data.user);
+      setSession({ userId: data.user.id, tenantId: data.tenant.id });
+      setVehicles(data.vehicles);
+      setCustomers(data.customers);
+      setSales(data.sales);
+      setExpenses(data.expenses);
+      setNotifications(data.notifications);
+    } catch (err) {
+      setDataError(
+        translateSupabaseError(err, 'Galeri verileri yüklenirken bir hata oluştu.')
+      );
+      setSession(null);
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {

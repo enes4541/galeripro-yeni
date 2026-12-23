@@ -17,9 +17,7 @@ import type {
   DbProfileRow,
   DbSaleRow,
   DbVehicleRow,
-  RevertSaleRpcParams,
-  SaveCustomerWithVehiclesRpcParams,
-  SaveCustomerWithVehiclesRpcResult
+  RevertSaleRpcParams
 } from '../types/database';
 import { requireSupabase, translateSupabaseError } from '../lib/supabase';
 import {
@@ -184,24 +182,14 @@ export async function createNotificationRecord(
   galleryId: string,
   title: string,
   message: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<void> {
   const client = requireSupabase();
-  const { error } = await client.from('notifications').insert({
+  await client.from('notifications').insert({
     gallery_id: galleryId,
     title,
     message,
     is_read: false
   });
-
-  if (error) {
-    const translated = translateSupabaseError(error, 'Bildirim kaydı oluşturulamadı.');
-    // Bildirim hatası ana araç/müşteri işlemini başarısız gibi gösterip mükerrer kayıt
-    // oluşturulmasına yol açmamalı; yalnızca konsola uyarı olarak kaydedilir.
-    console.warn('[GaleriPro] Bildirim eklenemedi:', translated);
-    return { ok: false, error: translated };
-  }
-
-  return { ok: true };
 }
 
 export async function markAllNotificationsAsRead(galleryId: string): Promise<void> {
@@ -252,18 +240,12 @@ export async function saveVehicleRecord(
       .single();
 
     if (error || !updated) {
-      // Yeni yüklenen fotoğraf sahipsiz kalmasın; eski fotoğraf korunur.
-      if (photoFile && nextPhotoValue) {
-        await removeVehiclePhoto(nextPhotoValue).catch(() => {});
-      }
       throw new Error(translateSupabaseError(error, 'Araç bilgileri güncellenemedi.'));
     }
     savedRow = updated as DbVehicleRow;
 
-    if (previousPhotoPath && previousPhotoPath !== savedRow.photo_url) {
-      await removeVehiclePhoto(previousPhotoPath).catch((err) => {
-        console.warn('[GaleriPro] Eski araç fotoğrafı silinemedi:', translateSupabaseError(err));
-      });
+    if (photoFile && previousPhotoPath && previousPhotoPath !== savedRow.photo_url) {
+      await removeVehiclePhoto(previousPhotoPath).catch(() => {});
     }
 
     await createNotificationRecord(
@@ -290,38 +272,20 @@ export async function saveVehicleRecord(
     savedRow = inserted as DbVehicleRow;
 
     if (photoFile) {
-      let uploadedPath: string | null = null;
-      try {
-        const uploaded = await uploadVehiclePhoto(galleryId, savedRow.id, photoFile);
-        uploadedPath = uploaded.path;
-        signedPhotoUrl = uploaded.signedUrl;
+      const uploaded = await uploadVehiclePhoto(galleryId, savedRow.id, photoFile);
+      signedPhotoUrl = uploaded.signedUrl;
+      const { data: withPhoto, error: photoErr } = await client
+        .from('vehicles')
+        .update({ photo_url: uploaded.path })
+        .eq('id', savedRow.id)
+        .eq('gallery_id', galleryId)
+        .select()
+        .single();
 
-        const { data: withPhoto, error: photoErr } = await client
-          .from('vehicles')
-          .update({ photo_url: uploaded.path })
-          .eq('id', savedRow.id)
-          .eq('gallery_id', galleryId)
-          .select()
-          .single();
-
-        if (photoErr || !withPhoto) {
-          throw new Error(translateSupabaseError(photoErr, 'Araç fotoğrafı kaydedilemedi.'));
-        }
-        savedRow = withPhoto as DbVehicleRow;
-      } catch (uploadOrUpdateErr) {
-        // Geri alma: Yükleme veya güncelleme başarısızsa eksik araç kaydı ve sahipsiz dosya bırakılmaz.
-        if (uploadedPath) {
-          await removeVehiclePhoto(uploadedPath).catch(() => {});
-        }
-        await client
-          .from('vehicles')
-          .delete()
-          .eq('id', savedRow.id)
-          .eq('gallery_id', galleryId);
-        throw uploadOrUpdateErr instanceof Error
-          ? uploadOrUpdateErr
-          : new Error(translateSupabaseError(uploadOrUpdateErr, 'Araç fotoğrafı yüklenemedi.'));
+      if (photoErr) {
+        throw new Error(translateSupabaseError(photoErr, 'Araç fotoğrafı kaydedilemedi.'));
       }
+      if (withPhoto) savedRow = withPhoto as DbVehicleRow;
     }
 
     await createNotificationRecord(
@@ -355,48 +319,86 @@ export async function deleteVehicleRecord(
   }
 }
 
-/**
- * Müşteri ekleme/düzenleme ve `customer_interested_vehicles` ilişkilerini
- * TEK PostgreSQL transaction içinde (`save_customer_with_vehicles` RPC) gerçekleştirir.
- * Herhangi bir adımda hata olursa (ör. başka galerinin aracı gönderilirse) tüm işlem
- * veritabanında otomatik rollback edilir; yarım müşteri kaydı kalmaz.
- */
 export async function saveCustomerRecord(
-  _galleryId: string,
+  galleryId: string,
   data: Omit<Customer, 'id' | 'tenantId'>,
   existingId?: string
 ): Promise<Customer> {
   const client = requireSupabase();
-  const uniqueVehicleIds = Array.from(new Set((data.interestedVehicleIds || []).filter(Boolean)));
-
-  const params: SaveCustomerWithVehiclesRpcParams = {
-    p_customer_id: existingId ?? null,
-    p_full_name: data.fullName.trim(),
-    p_phone: data.phone.trim(),
-    p_email: data.email.trim() || null,
-    p_address: data.address.trim() || null,
-    p_notes: data.notes.trim() || null,
-    p_vehicle_ids: uniqueVehicleIds
+  const payload = {
+    gallery_id: galleryId,
+    full_name: data.fullName.trim(),
+    phone: data.phone.trim(),
+    email: data.email.trim() || null,
+    address: data.address.trim() || null,
+    notes: data.notes.trim() || null
   };
 
-  const { data: result, error } = await client.rpc('save_customer_with_vehicles', params);
+  let row: DbCustomerRow;
+  if (existingId) {
+    const { data: updated, error } = await client
+      .from('customers')
+      .update(payload)
+      .eq('id', existingId)
+      .eq('gallery_id', galleryId)
+      .select()
+      .single();
 
-  if (error || !result) {
-    throw new Error(
-      translateSupabaseError(
-        error,
-        existingId
-          ? 'Müşteri bilgileri ve araç tercihleri güncellenemedi.'
-          : 'Müşteri kaydı oluşturulamadı.'
-      )
+    if (error || !updated) {
+      throw new Error(translateSupabaseError(error, 'Müşteri bilgileri güncellenemedi.'));
+    }
+    row = updated as DbCustomerRow;
+  } else {
+    const { data: inserted, error } = await client
+      .from('customers')
+      .insert(payload)
+      .select()
+      .single();
+
+    if (error || !inserted) {
+      throw new Error(translateSupabaseError(error, 'Müşteri eklenemedi.'));
+    }
+    row = inserted as DbCustomerRow;
+
+    await createNotificationRecord(
+      galleryId,
+      'Yeni Müşteri',
+      `${data.fullName.trim()} müşteri listesine eklendi.`
     );
   }
 
-  const parsed = result as SaveCustomerWithVehiclesRpcResult;
-  return mapCustomerFromDb(
-    parsed.customer,
-    Array.isArray(parsed.interested_vehicle_ids) ? parsed.interested_vehicle_ids : uniqueVehicleIds
-  );
+  // İlgilenilen araçlar normalize `customer_interested_vehicles` tablosunda saklanır.
+  const { error: clearErr } = await client
+    .from('customer_interested_vehicles')
+    .delete()
+    .eq('gallery_id', galleryId)
+    .eq('customer_id', row.id);
+
+  if (clearErr) {
+    throw new Error(
+      translateSupabaseError(clearErr, 'Müşteri araç tercihleri güncellenemedi.')
+    );
+  }
+
+  const uniqueVehicleIds = Array.from(new Set(data.interestedVehicleIds || []));
+  if (uniqueVehicleIds.length > 0) {
+    const relPayload = uniqueVehicleIds.map((vehicleId) => ({
+      gallery_id: galleryId,
+      customer_id: row.id,
+      vehicle_id: vehicleId
+    }));
+    const { error: relErr } = await client
+      .from('customer_interested_vehicles')
+      .insert(relPayload);
+
+    if (relErr) {
+      throw new Error(
+        translateSupabaseError(relErr, 'İlgilenilen araçlar kaydedilemedi.')
+      );
+    }
+  }
+
+  return mapCustomerFromDb(row, uniqueVehicleIds);
 }
 
 export async function deleteCustomerRecord(galleryId: string, customerId: string): Promise<void> {
@@ -535,7 +537,6 @@ export async function updateGalleryAndProfileSettings(
         full_name: payload.fullName.trim()
       })
       .eq('id', userId)
-      .eq('gallery_id', galleryId)
   ]);
 
   if (galleryRes.error) {

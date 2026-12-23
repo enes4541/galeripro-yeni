@@ -133,7 +133,8 @@ export const AuthPage: React.FC = () => {
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm p-6 sm:p-8">
           {!isSupabaseConfigured && (
             <p className="mb-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5 leading-relaxed">
-              Supabase bağlantı ayarları henüz tanımlanmadı. Devam etmek için{' '}
+              Supabase bağlantı ayarları henüz tanımlanmadı. Test projesi{' '}
+              <strong>GaleriProtest2</strong> için{' '}
               <code className="bg-amber-100 px-1 py-0.5 rounded">.env.local</code> dosyasına{' '}
               <code className="bg-amber-100 px-1 py-0.5 rounded">VITE_SUPABASE_URL</code> ve{' '}
               <code className="bg-amber-100 px-1 py-0.5 rounded">VITE_SUPABASE_ANON_KEY</code>{' '}
